@@ -2649,7 +2649,16 @@ function parseFile(event, onSuccess, statusId, cardId) {
   var reader = new FileReader();
   reader.onload = function(e) {
     try {
-      var wb = XLSX.read(e.target.result, {type: 'array'});
+      var wb;
+      if (/\.csv$/i.test(file.name)) {
+        // CSV has no encoding label: try UTF-8 first so accents match the cost sheet
+        var text;
+        try { text = new TextDecoder('utf-8', {fatal: true}).decode(e.target.result); }
+        catch (encErr) { text = new TextDecoder('windows-1252').decode(e.target.result); }
+        wb = XLSX.read(text, {type: 'string', raw: true});
+      } else {
+        wb = XLSX.read(e.target.result, {type: 'array'});
+      }
       var ws = wb.Sheets[wb.SheetNames[0]];
       var data = XLSX.utils.sheet_to_json(ws, {defval: '', raw: false});
       if (data.length === 0) throw new Error('No data rows found');
@@ -3337,7 +3346,7 @@ window.wsCalc = {
       op.then(function(res) {
         if (res.error) {
           console.error(res.error);
-          btn.innerHTML = '&#x26A0; Error — ver consola'; console.error('[Wearsos] Save error:', res.error ? res.error.message : 'unknown');
+          btn.innerHTML = '&#x26A0; No se guardó / Not saved'; alert('No se pudo guardar. La base de datos no responde. No cerrés esta página y avisale a un supervisor.\n\nCould not save. The database is not responding. Keep this page open and tell a supervisor.'); console.error('[Wearsos] Save error:', res.error ? res.error.message : 'unknown');
           btn.disabled = false;
         } else {
           btn.innerHTML = existingId ? '&#x2705; Updated!' : '&#x2705; Saved!';
