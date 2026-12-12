@@ -2266,6 +2266,16 @@ body.lang-es .bi .es { display: inline; }
 @media(max-width:420px){ .provider-cards { grid-template-columns: 1fr; } }
 .provider-card { background: #fff; border: 1.5px solid var(--border); border-radius: 12px; padding: 16px; }
 .provider-card.missing { border-color: #f0c0a0; background: #fffaf7; }
+.provider-card.nocon { border-color: #c9d3e6; background: #f4f6fa; }
+.nc-tag { display: inline-block; margin: 2px 0 8px; padding: 2px 8px; border-radius: 999px; background: #0c3269; color: #fff; font-size: 11.5px; font-weight: 700; letter-spacing: .02em; vertical-align: middle; }
+.provider-section-name .nc-tag { margin: 0 0 0 8px; }
+.pcard-total.nc-sold { color: #4d5874; }
+.ws-pay-summary { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 14px; }
+.wps-box { flex: 1 1 220px; display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 10px; border: 1.5px solid var(--border); background: #fff; }
+.wps-pay { border-color: #0c3269; }
+.wps-nc { background: #f4f6fa; }
+.wps-l { font-size: 12.5px; font-weight: 600; color: #4d5874; }
+.wps-v { font-size: 20px; font-weight: 700; color: #0c3269; font-variant-numeric: tabular-nums; }
 .pcard-name { font-size: 13px; font-weight: 700; color: var(--forest); margin-bottom: 6px; word-break: break-word; }
 .pcard-total { font-size: 22px; font-weight: 800; color: var(--fern); line-height: 1.1; }
 .pcard-currency { font-size: 10px; color: var(--text3); font-weight: 600; margin-bottom: 4px; }
@@ -2783,6 +2793,58 @@ function canonProv(name) {
   return _provNormMap[nk];
 }
 
+// Providers on "Compra Directa" (we buy their products up front, so they do NOT consign).
+// Source: Tienda Control de Pagos 2026, tab "WA Community", column F (Término). Copied 11 Dec 2026.
+// To change: edit this list. Names are matched without accents or capitals, on whole words.
+var WS_NO_CONSIGNA = [
+  'aquiares cafe', 'art zone', 'daniel souvenir', 'doble espiral',
+  'ecofiltro', 'eco filtro', 'boena natural', 'evelyn robles', 'nyaga',
+  'fauna', 'flor y fauna', 'flor fauna', 'finca bienestar', 'bria',
+  'gallo pin', 'rana roja', 'cafe doga', 'doga', 'sibo'
+];
+function isNoConsigna(prov) {
+  var n = ' ' + normStr(prov) + ' ';
+  if (!n.trim()) return false;
+  return WS_NO_CONSIGNA.some(function(k){ return n.indexOf(' ' + k + ' ') >= 0; });
+}
+var WS_NC_TAG = '<span class="nc-tag"><span class="bi"><span class="en">No consigna · already paid</span><span class="es">No consigna · ya pagado</span></span></span>';
+
+// Top of the card for one provider: name, No consigna tag, total
+function wsCardHead(pr, hasCost, total, curr) {
+  var nc = isNoConsigna(pr), h = '<div class="pcard-name">'+esc(pr)+'</div>';
+  if (nc) h += WS_NC_TAG;
+  if (hasCost && nc) {
+    h += '<div class="pcard-total nc-sold">'+fmtCurrency(total,curr)+'</div>';
+    h += '<div class="pcard-currency"><span class="bi"><span class="en">Sold this month · do not pay</span><span class="es">Vendido este mes · no se paga</span></span></div>';
+  } else if (hasCost) {
+    h += '<div class="pcard-total">'+fmtCurrency(total,curr)+'</div>';
+    h += '<div class="pcard-currency">'+curr+'</div>';
+  } else {
+    h += '<div class="pcard-missing">Sin datos de costo</div>';
+  }
+  return h;
+}
+
+// Summary above the cards: what we pay (consignación) vs what sold from Compra Directa providers
+function wsRenderPaySummary(byProv) {
+  var toPay = 0, ncSold = 0, ncCount = 0;
+  Object.keys(byProv).forEach(function(pr){
+    var prods = byProv[pr] || [];
+    if (!prods.length) return;
+    var t = prods.reduce(function(s,p){ return s + (p.hasCost ? p.totalCost : 0); }, 0);
+    if (isNoConsigna(pr)) { ncSold += t; ncCount++; } else { toPay += t; }
+  });
+  var el = document.getElementById('ws-pay-summary');
+  if (!el) {
+    var pc = document.getElementById('provider-cards');
+    if (!pc) return;
+    el = document.createElement('div'); el.id = 'ws-pay-summary'; el.className = 'ws-pay-summary';
+    pc.parentNode.insertBefore(el, pc);
+  }
+  el.innerHTML = '<div class="wps-box wps-pay"><span class="wps-l"><span class="bi"><span class="en">To pay (consignment)</span><span class="es">A pagar (consignación)</span></span></span><span class="wps-v">' + fmtCurrency(toPay,'CRC') + '</span></div>'
+    + (ncCount ? '<div class="wps-box wps-nc"><span class="wps-l"><span class="bi"><span class="en">Sold, no consigna · do not pay (' + ncCount + ')</span><span class="es">Vendido, no consigna · no se paga (' + ncCount + ')</span></span></span><span class="wps-v">' + fmtCurrency(ncSold,'CRC') + '</span></div>' : '');
+}
+
 function fmtCurrency(amount, currency) {
   var n = parseFloat(amount) || 0;
   if (currency === 'USD') return '$ ' + n.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
@@ -2923,14 +2985,8 @@ window.wsCalc = {
       var total = prods.reduce(function(s,p){return s+p.totalCost;},0);
       var curr = (prods.find(function(p){return p.hasCost;})||{currency:'CRC'}).currency;
       var units = prods.reduce(function(s,p){return s+p.qty;},0);
-      ch += '<div class="provider-card' + (hasCost?'':' missing') + '" id="pcard-wrap-'+pi+'">';
-      ch += '<div class="pcard-name">'+esc(pr)+'</div>';
-      if (hasCost) {
-        ch += '<div class="pcard-total">'+fmtCurrency(total,curr)+'</div>';
-        ch += '<div class="pcard-currency">'+curr+'</div>';
-      } else {
-        ch += '<div class="pcard-missing">Sin datos de costo</div>';
-      }
+      ch += '<div class="provider-card' + (hasCost?'':' missing') + (isNoConsigna(pr)?' nocon':'') + '" id="pcard-wrap-'+pi+'">';
+      ch += wsCardHead(pr, hasCost, total, curr);
       ch += '<div class="pcard-count">'+prods.length+' producto'+(prods.length!==1?'s':'')+'&nbsp;&middot;&nbsp;'+units+' uds.</div>';
       ch += '<button class="pcard-toggle-btn" onclick="wsCalc.toggleProvDetail('+pi+')" id="pcard-btn-'+pi+'">&#9660; Ver detalles</button>';
       ch += '<div class="pcard-detail" id="pcard-detail-'+pi+'" style="display:none;">';
@@ -2949,6 +3005,7 @@ window.wsCalc = {
       ch += '</div>';
     });
     document.getElementById('provider-cards').innerHTML = ch;
+    wsRenderPaySummary(byProv);
 
     // WhatsApp provider dropdown — from costs sheet + any detected providers
     var msgOpts = '<option value="">-- elegir proveedor --</option>';
@@ -2962,7 +3019,7 @@ window.wsCalc = {
         if (matchKey) {
           var total2 = byProv[matchKey].reduce(function(s,p){return s+p.totalCost;},0);
           var has2 = byProv[matchKey].some(function(p){return p.hasCost;});
-          msgOpts += '<option value="'+esc(matchKey)+'">'+esc(kp)+(has2?' — '+fmtCurrency(total2,'CRC'):'')+'</option>';
+          msgOpts += '<option value="'+esc(matchKey)+'">'+esc(kp)+(has2?' — '+fmtCurrency(total2,'CRC'):'')+(isNoConsigna(matchKey)?' · no consigna':'')+'</option>';
           addedNorm[nkp] = true;
         }
       });
@@ -2972,7 +3029,7 @@ window.wsCalc = {
       if (!addedNorm[normStr(pr)]) {
         var total2 = byProv[pr].reduce(function(s,p){return s+p.totalCost;},0);
         var has2 = byProv[pr].some(function(p){return p.hasCost;});
-        msgOpts += '<option value="'+esc(pr)+'">'+esc(pr)+(has2?' — '+fmtCurrency(total2,'CRC'):'')+'</option>';
+        msgOpts += '<option value="'+esc(pr)+'">'+esc(pr)+(has2?' — '+fmtCurrency(total2,'CRC'):'')+(isNoConsigna(pr)?' · no consigna':'')+'</option>';
       }
     });
     msgOpts += '<option value="__new__">➕ Nuevo proveedor (manual)...</option>';
@@ -2993,7 +3050,7 @@ window.wsCalc = {
 
       th += '<div class="provider-section" id="'+sid+'" style="display:none;">';
       th += '<div class="provider-section-head">';
-      th += '<div class="provider-section-name">'+esc(pr)+'</div>';
+      th += '<div class="provider-section-name">'+esc(pr)+(isNoConsigna(pr)?' '+WS_NC_TAG:'')+'</div>';
       if (hasCost) th += '<div class="provider-section-total" id="prov-total-'+pi+'">'+fmtCurrency(total,curr)+'</div>';
       else th += '<div class="provider-section-missing">Sin costo — editalo manualmente</div>';
       th += '<button class="edit-prov-btn" onclick="wsCalc.toggleEdit('+pi+',this)">✏️ Editar</button>';
@@ -3182,21 +3239,15 @@ window.wsCalc = {
     if (!_results) return;
     var byProv = _results.byProv;
     var ch = '';
-    Object.keys(byProv).sort(function(a,b){ return a.localeCompare(b,'es'); }).forEach(function(pr) {
+    Object.keys(byProv).sort(function(a,b){ return a.localeCompare(b,'es'); }).forEach(function(pr, pi) {
       var prods = byProv[pr];
       if (!prods || !prods.length) return;
       var hasCost = prods.some(function(p){return p.hasCost;});
       var total = prods.reduce(function(s,p){return s+p.totalCost;},0);
       var curr = (prods.find(function(p){return p.hasCost;})||{currency:'CRC'}).currency;
       var units = prods.reduce(function(s,p){return s+p.qty;},0);
-      ch += '<div class="provider-card'+(hasCost?'':' missing')+'" id="pcard-wrap-'+pi+'">';
-      ch += '<div class="pcard-name">'+esc(pr)+'</div>';
-      if (hasCost) {
-        ch += '<div class="pcard-total">'+fmtCurrency(total,curr)+'</div>';
-        ch += '<div class="pcard-currency">'+curr+'</div>';
-      } else {
-        ch += '<div class="pcard-missing">Sin datos de costo</div>';
-      }
+      ch += '<div class="provider-card'+(hasCost?'':' missing')+(isNoConsigna(pr)?' nocon':'')+'" id="pcard-wrap-'+pi+'">';
+      ch += wsCardHead(pr, hasCost, total, curr);
       ch += '<div class="pcard-count">'+prods.length+' producto'+(prods.length!==1?'s':'')+'&nbsp;&middot;&nbsp;'+units+' uds.</div>';
       ch += '<button class="pcard-toggle-btn" onclick="wsCalc.toggleProvDetail('+pi+')" id="pcard-btn-'+pi+'">&#9660; Ver detalles</button>';
       ch += '<div class="pcard-detail" id="pcard-detail-'+pi+'" style="display:none;">';
@@ -3215,6 +3266,7 @@ window.wsCalc = {
       ch += '</div>';
     });
     document.getElementById('provider-cards').innerHTML = ch;
+    wsRenderPaySummary(byProv);
   },
 
   onProviderSelect: function(val) {
@@ -3275,7 +3327,15 @@ window.wsCalc = {
         if (p.hasCost) line += ' × ' + fmtCurrency(p.unitCost, curr2) + ' = ' + fmtCurrency(p.totalCost, curr2);
         return line;
       });
-      msg = buildWAMsg(prov, month, year, lines2, total2, hasCost, missingProds);
+      if (isNoConsigna(prov)) {
+        // Compra Directa: information only, no payment and no invoice request
+        msg = 'Hola equipo de ' + prov + ', espero que se encuentren muy bien!\n\n'
+          + 'Les compartimos lo que vendimos de sus productos en ' + month + ' ' + year + ':\n\n'
+          + lines2.map(function(l){ return l.replace(/ × .*$/, ''); }).join('\n') + '\n\n'
+          + 'Este mensaje es solo informativo: como trabajamos con compra directa, no hay pago pendiente ni hace falta factura. ¡Gracias!';
+      } else {
+        msg = buildWAMsg(prov, month, year, lines2, total2, hasCost, missingProds);
+      }
     }
 
     var preview = document.getElementById('msg-preview');
@@ -3318,7 +3378,8 @@ window.wsCalc = {
       var prods = byProv[pr];
       var total = prods.reduce(function(s,p){ return s+p.totalCost; }, 0);
       var curr  = (prods.find(function(p){ return p.hasCost; })||{currency:'CRC'}).currency;
-      if (total > 0) totals[curr] = (totals[curr]||0) + total;
+      // Compra Directa providers were paid up front: not part of the amount to pay
+      if (total > 0 && !isNoConsigna(pr)) totals[curr] = (totals[curr]||0) + total;
     });
 
     var months = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
